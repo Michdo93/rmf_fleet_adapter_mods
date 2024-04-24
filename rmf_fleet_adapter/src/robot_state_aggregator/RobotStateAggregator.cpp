@@ -42,7 +42,7 @@ public:
   explicit RobotStateAggregator(const rclcpp::NodeOptions& options)
   : rclcpp::Node("robot_state_aggregator", options)
   {
-    RCLCPP_DEBUG(get_logger(), "RobotStateAggregator called");
+    RCLCPP_WARN(get_logger(), "RobotStateAggregator called");
     const auto default_qos = rclcpp::SystemDefaultsQoS().keep_last(10);
     const auto state_qos = rclcpp::SystemDefaultsQoS().keep_last(100);
 
@@ -82,7 +82,7 @@ public:
         Status::SharedPtr msg) -> void
         {
           const auto state_qos = rclcpp::SensorDataQoS();
-          RCLCPP_DEBUG(get_logger(), "Watchdog rised at %s, "
+          RCLCPP_WARN(get_logger(), "Watchdog rised at %s, "
           "self activation triggered",
           _active_status_topic.c_str(),
           msg->stamp.sec);
@@ -136,42 +136,53 @@ private:
     _inactive_state_sub;
 #endif
 
-  void _robot_state_update(RobotState::UniquePtr msg)
-  {
-    const std::string& name = msg->name;
-    if (name.size() < _prefix.size())
-      return;
+void _robot_state_update(RobotState::UniquePtr msg)
+{
+  const std::string& name = msg->name;
+  RCLCPP_WARN(this->get_logger(), "Received RobotState message for robot: %s", name.c_str());
 
-    if (name.substr(0, _prefix.size()) != _prefix)
-      return;
+  if (name.size() < _prefix.size()) {
+    RCLCPP_WARN(this->get_logger(), "Robot name '%s' is shorter than the prefix size '%zu'", name.c_str(), _prefix.size());
+    return;
+  }
 
-    const auto insertion = _latest_states.insert(std::make_pair(name, nullptr));
-    const auto it = insertion.first;
-    bool updated = false;
-    if (insertion.second)
-    {
+  if (name.substr(0, _prefix.size()) != _prefix) {
+    RCLCPP_WARN(this->get_logger(), "Robot name '%s' does not match the prefix '%s'", name.c_str(), _prefix.c_str());
+    return;
+  }
+
+  const auto insertion = _latest_states.insert(std::make_pair(name, nullptr));
+  const auto it = insertion.first;
+  bool updated = false;
+
+  if (insertion.second) {
+    RCLCPP_WARN(this->get_logger(), "New robot state inserted for robot: %s", name.c_str());
+    it->second = std::move(msg);
+    updated = true;
+  } else {
+    if (rclcpp::Time(it->second->location.t) < rclcpp::Time(msg->location.t)) {
+      RCLCPP_WARN(this->get_logger(), "Updating robot state for robot: %s, newer timestamp received", name.c_str());
       it->second = std::move(msg);
       updated = true;
-    }
-    else
-    {
-      if (rclcpp::Time(it->second->location.t) < rclcpp::Time(msg->location.t) )
-      {
-        it->second = std::move(msg);
-        updated = true;
-      }
-    }
-
-    if (updated)
-    {
-      FleetState fleet;
-      fleet.name = _fleet_name;
-      for (const auto& robot_state : _latest_states)
-        fleet.robots.emplace_back(*robot_state.second);
-
-      _fleet_state_pub->publish(fleet);
+    } else {
+      RCLCPP_WARN(this->get_logger(), "Received robot state for robot: %s is not newer, ignoring", name.c_str());
     }
   }
+
+  if (updated) {
+    FleetState fleet;
+    fleet.name = _fleet_name;
+    for (const auto& robot_state : _latest_states) {
+      fleet.robots.emplace_back(*robot_state.second);
+    }
+
+    RCLCPP_WARN(this->get_logger(), "Publishing updated fleet state for fleet: %s", _fleet_name.c_str());
+    _fleet_state_pub->publish(fleet);
+  } else {
+    RCLCPP_WARN(this->get_logger(), "No updates made to the fleet state for this update cycle.");
+  }
+}
+
 
 };
 
